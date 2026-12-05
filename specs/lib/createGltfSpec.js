@@ -193,6 +193,13 @@ describe("createGltf", () => {
     expect(attributes.TEXCOORD_0).toBeUndefined();
   });
 
+  it("reuses a compatible material and preserves its name", () => {
+    const gltf = createGltf(boxObjData, options);
+
+    expect(gltf.materials.length).toBe(1);
+    expect(gltf.materials[0].name).toBe("Material");
+  });
+
   it("splits incompatible materials", () => {
     const gltf = createGltf(mixedAttributesObjData, options);
     const materials = gltf.materials;
@@ -260,6 +267,66 @@ describe("createGltf", () => {
         }
       }
     }
+  });
+
+  it("does not overwrite user materials when naming split materials", () => {
+    const originalMaterial = mixedAttributesObjData.materials[0];
+    const userMaterial = clone(originalMaterial);
+    userMaterial.name = "Material-3";
+    userMaterial.pbrMetallicRoughness.baseColorFactor = [0.0, 1.0, 0.0, 1.0];
+    mixedAttributesObjData.materials.push(userMaterial);
+
+    const secondNodePrimitives =
+      mixedAttributesObjData.nodes[1].meshes[0].primitives;
+    secondNodePrimitives[1].material = "Material-3";
+
+    const gltf = createGltf(mixedAttributesObjData, options);
+    const materials = gltf.materials;
+
+    expect(materials.map((material) => material.name)).toEqual([
+      "default",
+      "default-2",
+      "default-3",
+      "Material",
+      "Material-2",
+      "Material-4",
+      "Missing",
+      "Missing-2",
+      "Missing-3",
+      "Material-3",
+    ]);
+
+    const splitMaterial = materials.find(
+      (material) => material.name === "Material-4",
+    );
+    expect(splitMaterial.pbrMetallicRoughness.baseColorTexture).toBeUndefined();
+    expect(splitMaterial.pbrMetallicRoughness.baseColorFactor).toEqual(
+      originalMaterial.pbrMetallicRoughness.baseColorFactor,
+    );
+
+    const preservedUserMaterial = materials.find(
+      (material) => material.name === "Material-3",
+    );
+    expect(preservedUserMaterial.pbrMetallicRoughness.baseColorFactor).toEqual([
+      0.0, 1.0, 0.0, 1.0,
+    ]);
+    expect(
+      preservedUserMaterial.pbrMetallicRoughness.baseColorTexture,
+    ).toBeDefined();
+
+    const reusedMaterialIndices = new Set();
+    for (const mesh of gltf.meshes) {
+      for (const primitive of mesh.primitives) {
+        if (materials[primitive.material].name === "Material-2") {
+          reusedMaterialIndices.add(primitive.material);
+        }
+      }
+    }
+    const reusedMaterialIndex = materials.findIndex(
+      (material) => material.name === "Material-2",
+    );
+    expect(reusedMaterialIndices).toEqual(new Set([reusedMaterialIndex]));
+    expect(reusedMaterialIndices.size).toBe(1);
   });
 
   function expandObjData(objData, duplicatesLength) {
