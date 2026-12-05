@@ -1,11 +1,42 @@
 "use strict";
 const Cesium = require("cesium");
 const fsExtra = require("fs-extra");
+const os = require("os");
+const path = require("path");
 const loadMtl = require("../../lib/loadMtl");
 const loadTexture = require("../../lib/loadTexture");
 const obj2gltf = require("../../lib/obj2gltf");
+const Texture = require("../../lib/Texture");
 
 const clone = Cesium.clone;
+const defined = Cesium.defined;
+
+let scalarMaterialDirectory;
+
+function createScalarMaterial(d, tr) {
+  return `newmtl Material
+Kd 0.5 0.5 0.5
+${defined(d) ? `d ${d}\n` : ""}${defined(tr) ? `Tr ${tr}\n` : ""}`;
+}
+
+function createTexture(pixels, width, height, name) {
+  const texture = new Texture();
+  texture.name = name;
+  texture.extension = ".png";
+  texture.pixels = pixels;
+  texture.width = width;
+  texture.height = height;
+  return texture;
+}
+
+async function loadScalarMaterial(contents, materialOptions) {
+  scalarMaterialDirectory = fsExtra.mkdtempSync(
+    path.join(os.tmpdir(), "obj2gltf-mtl-"),
+  );
+  const mtlPath = path.join(scalarMaterialDirectory, "material.mtl");
+  await fsExtra.writeFile(mtlPath, contents);
+  return loadMtl(mtlPath, materialOptions);
+}
 
 const coloredMaterialPath = "specs/data/box/box.mtl";
 const texturedMaterialPath =
@@ -78,6 +109,13 @@ describe("loadMtl", () => {
     options = clone(obj2gltf.defaults);
     options.overridingTextures = {};
     options.logger = () => {};
+  });
+
+  afterEach(() => {
+    if (defined(scalarMaterialDirectory)) {
+      fsExtra.removeSync(scalarMaterialDirectory);
+      scalarMaterialDirectory = undefined;
+    }
   });
 
   it("loads mtl", async () => {
@@ -223,16 +261,60 @@ describe("loadMtl", () => {
     expect(baseColorTexture.name).toBe("cesium");
   });
 
-  it("alpha of 0.0 is treated as 1.0", async () => {
+  it("uses d as opacity", async () => {
+    const materials = await loadScalarMaterial(
+      createScalarMaterial(0.25, 0.0),
+      options,
+    );
+    expect(materials.length).toBe(1);
+    expect(materials[0].pbrMetallicRoughness.baseColorFactor[3]).toBe(0.25);
+    expect(materials[0].alphaMode).toBe("BLEND");
+    expect(materials[0].doubleSided).toBe(true);
+  });
+
+  it("uses Tr as transparency", async () => {
+    const materials = await loadScalarMaterial(
+      createScalarMaterial(undefined, 0.25),
+      options,
+    );
+    expect(materials[0].pbrMetallicRoughness.baseColorFactor[3]).toBe(0.75);
+    expect(materials[0].alphaMode).toBe("BLEND");
+    expect(materials[0].doubleSided).toBe(true);
+  });
+
+  it("uses opacity when both d and Tr are specified", async () => {
+    const materials = await loadScalarMaterial(
+      createScalarMaterial(0.4, 0.5),
+      options,
+    );
+    expect(materials[0].pbrMetallicRoughness.baseColorFactor[3]).toBe(0.4);
+    expect(materials[0].alphaMode).toBe("BLEND");
+    expect(materials[0].doubleSided).toBe(true);
+  });
+
+  it("preserves fully transparent materials", async () => {
     const materials = await loadMtl(transparentMaterialPath, options);
     expect(materials.length).toBe(1);
     const material = materials[0];
     const pbr = material.pbrMetallicRoughness;
     expect(pbr.baseColorTexture).toBeUndefined();
     expect(pbr.metallicRoughnessTexture).toBeUndefined();
-    expect(pbr.baseColorFactor[3]).toEqual(1.0);
-    expect(material.alphaMode).toBe("OPAQUE");
-    expect(material.doubleSided).toBe(false);
+    expect(pbr.baseColorFactor[3]).toEqual(0.0);
+    expect(material.alphaMode).toBe("BLEND");
+    expect(material.doubleSided).toBe(true);
+  });
+
+  it("keeps the default traditional material to metallic roughness conversion", () => {
+    const material = loadMtl._createMaterial(
+      {
+        specularColor: [0.5, 0.5, 0.5, 1.0],
+        specularShininess: 200.0,
+      },
+      options,
+    );
+    const pbr = material.pbrMetallicRoughness;
+    expect(pbr.metallicFactor).toBe(0.0);
+    expect(pbr.roughnessFactor).toBeCloseTo(0.8, 10);
   });
 
   it("ambient texture is ignored if it is the same as the diffuse texture", async () => {
@@ -390,7 +472,64 @@ describe("loadMtl", () => {
       expect(material.doubleSided).toBe(true);
     });
 
-    it("uses diffuse texture if diffuse and alpha are the same", () => {
+    it("packs the red channel of map_d in base color alpha", () => {
+      options.metallicRoughness = true;
+
+      const diffuse = createTexture(
+        Buffer.from([10, 20, 30, 255, 40, 50, 60, 255]),
+        2,
+        1,
+        "diffuse",
+      );
+      const alpha = createTexture(
+        Buffer.from([0, 128, 255, 255, 255, 64, 32, 255]),
+        2,
+        1,
+        "alpha",
+      );
+
+      const material = loadMtl._createMaterial(
+        {
+          diffuseTexture: diffuse,
+          alphaTexture: alpha,
+        },
+        options,
+      );
+
+      const pixels = material.pbrMetallicRoughness.baseColorTexture.pixels;
+      expect(pixels.slice(3, 4)).toEqual(Buffer.from([0]));
+      expect(pixels.slice(7, 8)).toEqual(Buffer.from([255]));
+    });
+
+    it("packs the red channel of map_d when there is no diffuse texture", () => {
+      options.metallicRoughness = true;
+
+      const alpha = createTexture(
+        Buffer.from([0, 128, 255, 255, 255, 64, 32, 255]),
+        2,
+        1,
+        "alpha",
+      );
+
+      const material = loadMtl._createMaterial(
+        {
+          alphaTexture: alpha,
+        },
+        options,
+      );
+
+      const baseColorTexture = material.pbrMetallicRoughness.baseColorTexture;
+      expect(baseColorTexture.name).toBe("alpha");
+      expect(baseColorTexture.pixels.slice(0, 4)).toEqual(
+        Buffer.from([255, 255, 255, 0]),
+      );
+      expect(baseColorTexture.pixels.slice(4, 8)).toEqual(
+        Buffer.from([255, 255, 255, 255]),
+      );
+      expect(material.alphaMode).toBe("BLEND");
+    });
+
+    it("packs the red channel when diffuse and map_d use the same texture", () => {
       options.metallicRoughness = true;
 
       const material = loadMtl._createMaterial(
@@ -402,7 +541,10 @@ describe("loadMtl", () => {
       );
 
       const pbr = material.pbrMetallicRoughness;
-      expect(pbr.baseColorTexture).toBe(diffuseTexture);
+      const pixels = pbr.baseColorTexture.pixels;
+      for (let i = 0; i < pixels.length / 4; ++i) {
+        expect(pixels[i * 4 + 3]).toBe(diffuseTexture.pixels[i * 4]);
+      }
       expect(material.alphaMode).toBe("BLEND");
       expect(material.doubleSided).toBe(true);
     });
@@ -522,7 +664,7 @@ describe("loadMtl", () => {
       expect(material.doubleSided).toBe(true);
     });
 
-    it("uses diffuse texture if diffuse and alpha are the same", () => {
+    it("packs the red channel when diffuse and map_d use the same texture", () => {
       options.specularGlossiness = true;
 
       const material = loadMtl._createMaterial(
@@ -534,7 +676,10 @@ describe("loadMtl", () => {
       );
 
       const pbr = material.extensions.KHR_materials_pbrSpecularGlossiness;
-      expect(pbr.diffuseTexture).toEqual(diffuseTexture);
+      const pixels = pbr.diffuseTexture.pixels;
+      for (let i = 0; i < pixels.length / 4; ++i) {
+        expect(pixels[i * 4 + 3]).toBe(diffuseTexture.pixels[i * 4]);
+      }
       expect(material.alphaMode).toBe("BLEND");
       expect(material.doubleSided).toBe(true);
     });
