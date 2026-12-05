@@ -1,0 +1,19 @@
+# A two-panel bend with duplicate UV coordinates at the wrapped seam.
+o UvSeamSmoothSurface
+v -1 0 0
+v 0 0 0
+v 0 1 0
+v -1 1 0
+v 0 0 1
+v 0 1 1
+vt 0 0
+vt 0.5 0
+vt 0.5 1
+vt 0 1
+vt 1 0
+vt 1 1
+vt 1.5 0
+vt 1.5 1
+s 1
+f 1/1 2/2 3/3 4/4
+f 2/5 5/7 6/8 3/6
