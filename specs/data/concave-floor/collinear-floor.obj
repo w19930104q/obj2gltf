@@ -1,0 +1,8 @@
+# Degenerate floor: all vertices lie on one line.
+o CollinearFloor
+v 0.000000 0.000000 0.000000
+v 1.000000 0.000000 0.000000
+v 2.000000 0.000000 0.000000
+v 3.000000 0.000000 0.000000
+s off
+f 1 2 3 4

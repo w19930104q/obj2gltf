@@ -1,0 +1,11 @@
+# Concave L-shaped floor regression fixture.
+# The missing upper-right room area is x > 1 and z > 1.
+o ConcaveFloor
+v 0.000000 0.000000 0.000000
+v 0.000000 0.000000 4.000000
+v 1.000000 0.000000 4.000000
+v 1.000000 0.000000 1.000000
+v 4.000000 0.000000 1.000000
+v 4.000000 0.000000 0.000000
+s off
+f 1 2 3 4 5 6
